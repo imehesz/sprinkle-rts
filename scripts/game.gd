@@ -17,7 +17,6 @@ var weed_positions: Dictionary = {}  # Vector2i -> Weed
 
 # Nodes
 var sprinkler: Node2D
-var shoot_button: Button
 var powerup_manager: PowerupManager
 var dirt_layer: Node2D
 var entity_layer: Node2D
@@ -31,8 +30,6 @@ var boss_weeds_spawned: int = 0
 # UI
 var score_label: Label
 var timer_label: Label
-var powerup_slots: Array[Button] = []
-var active_powerup_label: Label
 var level_label: Label
 var game_over_panel: PanelContainer
 var win_panel: PanelContainer
@@ -41,6 +38,13 @@ var meter_brown: ColorRect
 var meter_red: ColorRect
 var meter_flower_label: Label
 var meter_weed_label: Label
+
+# Powerup buttons (arch layout, bottom right)
+var powerup_buttons: Array[Button] = []
+var active_powerup: int = -1  # -1 = water, 0 = weed killer, 1 = growth, 2 = fire
+var cooldowns: Dictionary = {}  # powerup_type -> rounds remaining
+var shoot_charge_radius: float = 0.0  # Current charge circle radius
+var is_charging: bool = false
 
 # Plant visual tracking
 var plant_count: int = 0
@@ -81,15 +85,11 @@ func _ready():
 	# Create UI
 	_create_ui()
 	
-	# Initialize powerup manager
+	# Initialize powerup manager (kept for points tracking)
 	powerup_manager = PowerupManager.new()
 	powerup_manager.name = "PowerupManager"
 	add_child(powerup_manager)
-	powerup_manager.powerup_acquired.connect(_on_powerup_acquired)
-	powerup_manager.powerup_used.connect(_on_powerup_used)
 	powerup_manager.points_changed.connect(_on_points_changed)
-	powerup_manager.inventory_full.connect(_on_inventory_full)
-	powerup_manager.active_projectile_changed.connect(_on_active_projectile_changed)
 	powerup_manager.add_starting_powerups(level_config)
 	
 	# Start game
@@ -118,6 +118,18 @@ func _draw():
 		draw_texture_rect(bg_texture, Rect2(Vector2.ZERO, screen_size), false)
 		# Semi-transparent overlay for readability
 		draw_rect(Rect2(Vector2.ZERO, screen_size), Color(0, 0, 0, 0.5))
+	
+	# Draw shoot charge circle
+	if is_charging and shoot_charge_radius > 0:
+		var color = Color(0.15, 0.4, 0.85)  # Default blue
+		match active_powerup:
+			0: color = Color(0.9, 0.55, 0.1)   # Orange for weed killer
+			1: color = Color(0.9, 0.3, 0.6)    # Purple for growth
+		color.a = 0.35  # Semi-transparent
+		draw_circle(sprinkler.position, shoot_charge_radius, color)
+		# Border
+		color.a = 0.6
+		draw_arc(sprinkler.position, shoot_charge_radius, 0, TAU, 64, color, 2.0)
 
 func _init_grid():
 	grid.resize(GRID_COLS)
@@ -265,104 +277,92 @@ func _create_ui():
 	score_label.add_theme_font_size_override("font_size", 20)
 	top_hbox.add_child(score_label)
 	
-	# BUY section (top right)
-	var buy_container = VBoxContainer.new()
-	buy_container.name = "BuyContainer"
-	buy_container.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	buy_container.offset_left = -130.0
-	buy_container.offset_top = 75.0
-	buy_container.offset_right = -10.0
-	buy_container.offset_bottom = 200.0
-	buy_container.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	ui_layer.add_child(buy_container)
+	# Powerup buttons (arch layout, bottom right)
+	# Order from top to bottom: Fire (F), Weed Killer (K), Growth (G+), Water (W)
+	var screen_w = get_viewport_rect().size.x
+	var screen_h = get_viewport_rect().size.y
+	var btn_size = 100
+	var btn_spacing = 12
+	var arch_x = screen_w - btn_size - 20  # Right edge
+	var arch_start_y = screen_h - 480  # Moved up from bottom
 	
-	var buy_label = Label.new()
-	buy_label.text = "BUY:"
-	buy_label.add_theme_font_size_override("font_size", 18)
-	buy_container.add_child(buy_label)
-	
-	var projectile_powerups = [
-		["Fire", PowerupManager.PowerupType.FIRE, 500],
-		["Weed-", PowerupManager.PowerupType.WEED_KILLER, 100],
-		["Growth+", PowerupManager.PowerupType.GROWTH_HORMONES, 100],
+	# [type, label, color, cooldown_rounds]
+	var btn_defs = [
+		[2, "F", Color(0.85, 0.25, 0.1), 6],      # Fire - red, 6 round cooldown
+		[0, "K", Color(0.9, 0.55, 0.1), 3],       # Weed killer - orange, 3 round
+		[1, "G+", Color(0.9, 0.3, 0.6), 3],       # Growth - purple, 3 round
+		[-1, "W", Color(0.15, 0.4, 0.85), 0],     # Water - blue, no cooldown
 	]
 	
-	for pt in projectile_powerups:
+	for i in range(btn_defs.size()):
+		var def = btn_defs[i]
 		var btn = Button.new()
-		btn.text = "%s ($%d)" % [pt[0], pt[2]]
-		btn.custom_minimum_size = Vector2(120, 35)
-		btn.add_theme_font_size_override("font_size", 14)
-		btn.pressed.connect(_on_buy_powerup.bind(pt[1]))
-		buy_container.add_child(btn)
+		btn.name = "Powerup_%d" % def[0]
+		btn.text = def[1]
+		
+		# Position in arch (more bend)
+		var arch_offset_x = 0
+		if i == 1:  # K curves left
+			arch_offset_x = -25
+		elif i == 2:  # G+ curves left more
+			arch_offset_x = -35
+		btn.position = Vector2(arch_x + arch_offset_x, arch_start_y + i * (btn_size + btn_spacing))
+		btn.size = Vector2(btn_size, btn_size)
+		
+		# Round button style
+		var style = StyleBoxFlat.new()
+		style.bg_color = def[2]
+		style.corner_radius_top_left = 50
+		style.corner_radius_top_right = 50
+		style.corner_radius_bottom_left = 50
+		style.corner_radius_bottom_right = 50
+		style.content_margin_left = 10
+		style.content_margin_right = 10
+		style.content_margin_top = 10
+		style.content_margin_bottom = 10
+		style.shadow_color = Color(0, 0, 0, 0.5)
+		style.shadow_size = 4
+		style.shadow_offset = Vector2(2, 3)
+		btn.add_theme_stylebox_override("normal", style)
+		
+		var style_pressed = style.duplicate()
+		style_pressed.bg_color = def[2].darkened(0.2)
+		style_pressed.shadow_size = 1
+		btn.add_theme_stylebox_override("pressed", style_pressed)
+		
+		var style_disabled = style.duplicate()
+		style_disabled.bg_color = def[2].darkened(0.5)
+		style_disabled.shadow_size = 0
+		btn.add_theme_stylebox_override("disabled", style_disabled)
+		
+		var style_hover = style.duplicate()
+		style_hover.bg_color = def[2].lightened(0.15)
+		btn.add_theme_stylebox_override("hover", style_hover)
+		
+		btn.add_theme_font_size_override("font_size", 24)
+		btn.add_theme_color_override("font_color", Color.WHITE)
+		btn.add_theme_color_override("font_disabled_color", Color(0.5, 0.5, 0.5))
+		
+		# Set label
+		btn.text = def[1]
+		
+		# Store metadata
+		btn.set_meta("powerup_type", def[0])
+		btn.set_meta("max_cooldown", def[3])
+		btn.set_meta("label", def[1])
+		
+		# Fire uses pressed (instant), others use hold-to-charge
+		if def[0] == 2:  # Fire - instant
+			btn.pressed.connect(_on_powerup_button_pressed.bind(def[0]))
+		else:  # Water, Growth, Weed Killer - hold to charge
+			btn.button_down.connect(_on_powerup_button_down.bind(def[0]))
+			btn.button_up.connect(_on_powerup_button_up.bind(def[0]))
+		
+		ui_layer.add_child(btn)
+		powerup_buttons.append(btn)
+		cooldowns[def[0]] = 0
 	
-	# USE section (bottom right, near shoot button)
-	var use_container = VBoxContainer.new()
-	use_container.name = "UseContainer"
-	use_container.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	use_container.offset_left = -130.0
-	use_container.offset_top = -320.0
-	use_container.offset_right = -10.0
-	use_container.offset_bottom = -100.0
-	use_container.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	use_container.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	ui_layer.add_child(use_container)
-	
-	var active_label = Label.new()
-	active_label.text = "USE:"
-	active_label.add_theme_font_size_override("font_size", 18)
-	use_container.add_child(active_label)
-	
-	# Water button (always available)
-	var water_btn = Button.new()
-	water_btn.name = "Use_Water"
-	water_btn.text = "Water"
-	water_btn.custom_minimum_size = Vector2(120, 35)
-	water_btn.add_theme_font_size_override("font_size", 14)
-	water_btn.pressed.connect(_on_use_water)
-	use_container.add_child(water_btn)
-	
-	for pt in projectile_powerups:
-		var btn = Button.new()
-		btn.name = "Use_" + str(pt[1])
-		btn.text = pt[0]
-		btn.custom_minimum_size = Vector2(120, 35)
-		btn.add_theme_font_size_override("font_size", 14)
-		btn.disabled = true
-		btn.pressed.connect(_on_use_powerup.bind(pt[1]))
-		use_container.add_child(btn)
-		powerup_slots.append(btn)
-	
-	# Shoot button (bottom center)
-	shoot_button = Button.new()
-	shoot_button.name = "ShootButton"
-	shoot_button.text = "WATER"
-	shoot_button.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	shoot_button.offset_left = 100.0
-	shoot_button.offset_right = -100.0
-	shoot_button.offset_top = -100.0
-	shoot_button.offset_bottom = -20.0
-	shoot_button.add_theme_font_size_override("font_size", 28)
-	
-	# Dark background for shoot button (blue for water by default)
-	var shoot_style = StyleBoxFlat.new()
-	shoot_style.bg_color = Color(0.1, 0.2, 0.4)  # Dark blue for water
-	shoot_style.corner_radius_top_left = 8
-	shoot_style.corner_radius_top_right = 8
-	shoot_style.corner_radius_bottom_left = 8
-	shoot_style.corner_radius_bottom_right = 8
-	shoot_style.content_margin_left = 20
-	shoot_style.content_margin_right = 20
-	shoot_style.content_margin_top = 10
-	shoot_style.content_margin_bottom = 10
-	shoot_button.add_theme_stylebox_override("normal", shoot_style)
-	
-	var shoot_style_pressed = shoot_style.duplicate()
-	shoot_style_pressed.bg_color = Color(0.05, 0.1, 0.25)  # Even darker when pressed
-	shoot_button.add_theme_stylebox_override("pressed", shoot_style_pressed)
-	
-	ui_layer.add_child(shoot_button)
-	shoot_button.button_down.connect(_on_shoot_button_down)
-	shoot_button.button_up.connect(_on_shoot_button_up)
+	# No more shoot button - powerup buttons fire directly
 	
 	# Garden meter bar (bottom of screen) - three sections: green | brown | red
 	# Using absolute positioning for clean left-to-right layout
@@ -491,7 +491,24 @@ func _process(delta: float):
 			_spawn_weed()
 			weed_spawn_timer = level_config.weed_spawn_rate
 	
-	# Win/lose is now handled by _update_garden_meter in _on_round_completed
+	# Track shoot charge
+	if is_charging and sprinkler.is_shooting:
+		shoot_charge_radius = 50.0 + (sprinkler.shoot_hold_time * 300.0)
+		shoot_charge_radius = min(shoot_charge_radius, 500.0)
+		
+		# Check if circle edge goes outside screen top/bottom
+		var screen_h = get_viewport_rect().size.y
+		var circle_top = sprinkler.position.y - shoot_charge_radius
+		var circle_bottom = sprinkler.position.y + shoot_charge_radius
+		
+		if circle_top < 0 or circle_bottom > screen_h:
+			# Reset charge
+			sprinkler.shoot_hold_time = 0.0
+			shoot_charge_radius = 50.0
+		
+		queue_redraw()  # Update the circle
+	elif not is_charging:
+		shoot_charge_radius = 0.0
 
 func _on_shot_fired(direction: Vector2, distance: float, powerup_type: int):
 	if not game_active:
@@ -516,17 +533,15 @@ func _on_shot_fired(direction: Vector2, distance: float, powerup_type: int):
 	var cell_pos = Vector2i(grid_x, grid_y)
 	
 	# Create projectile visual
-	var active_type = powerup_type
-	if powerup_manager.get_active_projectile() != -1:
-		active_type = powerup_manager.get_active_projectile()
-	_spawn_projectile(start_pos, end_pos, active_type)
+	_spawn_projectile(start_pos, end_pos, active_powerup)
 	
-	# Handle action based on active projectile or default (water)
-	if powerup_manager.get_active_projectile() != -1:
-		active_type = powerup_manager.consume_active_projectile()
+	# Handle action based on active powerup or default (water)
+	_handle_action(cell_pos, active_powerup)
 	
-	_handle_action(cell_pos, active_type)
-	_update_powerup_buttons()  # Refresh UI after using powerup
+	# Put powerup on cooldown if it's not water
+	if active_powerup != -1:
+		cooldowns[active_powerup] = _get_max_cooldown(active_powerup)
+		_update_powerup_button_states()
 
 func _handle_action(cell_pos: Vector2i, action_type: int):
 	var existing = grid[cell_pos.x][cell_pos.y]
@@ -615,6 +630,12 @@ func _on_round_completed(current_rounds: float):
 	
 	# Update weed effect indicators on dirt
 	_update_dirt_indicators()
+	
+	# Tick down cooldowns
+	for type in cooldowns:
+		if cooldowns[type] > 0:
+			cooldowns[type] -= 1
+	_update_powerup_button_states()
 	
 	# Update garden meter and check win/lose
 	_update_garden_meter()
@@ -920,75 +941,70 @@ func _recalculate_all_plant_damage():
 		if w and is_instance_valid(w):
 			_update_nearby_plants(w_pos)
 
-func _on_buy_powerup(type: int):
-	powerup_manager.buy_powerup(type)
-	_update_powerup_buttons()
-
-func _on_use_powerup(type: int):
-	powerup_manager.activate_projectile(type)
-	_update_powerup_buttons()
-
-func _on_use_water():
-	powerup_manager.consume_active_projectile()  # Clear any active projectile
-	_update_powerup_buttons()
-
-func _on_powerup_acquired(type: int):
-	_update_powerup_buttons()
-
-func _on_powerup_used(type: int):
-	_update_powerup_buttons()
-
-func _on_active_projectile_changed(type: int):
-	# Update shoot button text and color
-	var style = shoot_button.get_theme_stylebox("normal").duplicate()
-	var style_pressed = shoot_button.get_theme_stylebox("pressed").duplicate()
+func _on_powerup_button_pressed(type: int):
+	# Fire - instant, no cooldown check needed (fire is always available when not on cd)
+	if type != -1 and cooldowns.get(type, 0) > 0:
+		return
 	
-	if type == -1:
-		shoot_button.text = "WATER"
-		style.bg_color = Color(0.1, 0.2, 0.4)  # Dark blue
-		style_pressed.bg_color = Color(0.05, 0.1, 0.25)
-	else:
-		shoot_button.text = powerup_manager.get_powerup_short_name(type)
-		match type:
-			0:  # Weed killer - yellow
-				style.bg_color = Color(0.4, 0.35, 0.05)
-				style_pressed.bg_color = Color(0.25, 0.2, 0.02)
-			1:  # Growth hormones - pink
-				style.bg_color = Color(0.4, 0.1, 0.25)
-				style_pressed.bg_color = Color(0.25, 0.05, 0.15)
-			2:  # Fire - orange/red
-				style.bg_color = Color(0.45, 0.1, 0.05)
-				style_pressed.bg_color = Color(0.3, 0.05, 0.02)
+	# Set active powerup and fire immediately
+	active_powerup = type
+	sprinkler._on_button_down()
+	await get_tree().create_timer(0.05).timeout
+	sprinkler._on_button_up()
+	_update_powerup_button_states()
+
+func _on_powerup_button_down(type: int):
+	# Water, Growth, Weed Killer - hold to charge
+	if type != -1 and cooldowns.get(type, 0) > 0:
+		return  # On cooldown
 	
-	shoot_button.add_theme_stylebox_override("normal", style)
-	shoot_button.add_theme_stylebox_override("pressed", style_pressed)
-	_update_powerup_buttons()
+	active_powerup = type
+	is_charging = true
+	sprinkler._on_button_down()
+	_update_powerup_button_states()
+
+func _on_powerup_button_up(type: int):
+	# Release to fire
+	sprinkler._on_button_up()
+	is_charging = false
+	shoot_charge_radius = 0.0
+	queue_redraw()
+	_update_powerup_button_states()
+
+func _get_max_cooldown(type: int) -> int:
+	for btn in powerup_buttons:
+		if btn.get_meta("powerup_type", -99) == type:
+			return btn.get_meta("max_cooldown", 0)
+	return 0
+
+func _update_powerup_button_states():
+	for btn in powerup_buttons:
+		var type = btn.get_meta("powerup_type", -99)
+		var cd = cooldowns.get(type, 0)
+		
+		if type == -1:
+			# Water - always enabled
+			btn.disabled = false
+			btn.modulate = Color(1, 1, 1) if active_powerup == -1 else Color(0.7, 0.7, 0.7)
+		elif cd > 0:
+			# On cooldown
+			btn.disabled = true
+			btn.text = "%d" % cd
+			btn.modulate = Color(0.5, 0.5, 0.5)
+		else:
+			# Available
+			btn.disabled = false
+			btn.text = btn.get_meta("label", "?")
+			btn.modulate = Color(1, 1, 1) if active_powerup == type else Color(0.7, 0.7, 0.7)
+	
+	# Highlight active button
+	for btn in powerup_buttons:
+		var type = btn.get_meta("powerup_type", -99)
+		if type == active_powerup:
+			btn.modulate = Color(1.2, 1.2, 1.2)  # Brighter when active
 
 func _on_points_changed(new_amount: int):
 	score_label.text = "Score: %05d" % new_amount
-	_update_powerup_buttons()
-
-func _on_inventory_full():
-	pass  # Could show a message
-
-func _update_powerup_buttons():
-	var inv = powerup_manager.get_inventory()
-	var counts = {}
-	for p in inv:
-		counts[p] = counts.get(p, 0) + 1
-	
-	var active = powerup_manager.get_active_projectile()
-	
-	for btn in powerup_slots:
-		var ptype = int(btn.name.split("_")[1])
-		var count = counts.get(ptype, 0)
-		btn.disabled = count <= 0 and active != ptype
-		if count > 0:
-			btn.text = "%s (x%d)" % [powerup_manager.get_powerup_name(ptype), count]
-		elif active == ptype:
-			btn.text = "%s [ACTIVE]" % powerup_manager.get_powerup_name(ptype)
-		else:
-			btn.text = powerup_manager.get_powerup_name(ptype)
 
 func _game_over():
 	game_active = false
@@ -1018,9 +1034,3 @@ func _on_next_level():
 
 func _on_level_select():
 	get_tree().change_scene_to_file("res://scenes/level_select.tscn")
-
-func _on_shoot_button_down():
-	sprinkler._on_button_down()
-
-func _on_shoot_button_up():
-	sprinkler._on_button_up()

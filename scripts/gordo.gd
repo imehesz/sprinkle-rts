@@ -5,6 +5,7 @@ signal dismissed
 @onready var gordo_sprite: TextureRect = $GordoSprite
 @onready var bubble: PanelContainer = $Bubble
 @onready var bubble_label: Label = $Bubble/MarginContainer/Label
+@onready var close_button: Button = $Bubble/CloseButton
 
 var is_showing: bool = false
 var _tween: Tween
@@ -16,6 +17,9 @@ func _ready():
 	bubble.position.x = screen_w + 200
 	bubble.modulate.a = 0.0
 	visible = false
+	
+	# Connect close button
+	close_button.pressed.connect(dismiss)
 
 func show_message(text: String):
 	if is_showing:
@@ -74,12 +78,3 @@ func dismiss():
 	visible = false
 	bubble.modulate.a = 1.0
 	dismissed.emit()
-
-# Tap to dismiss
-func _unhandled_input(event: InputEvent):
-	if not is_showing:
-		return
-	if event is InputEventMouseButton and event.pressed:
-		dismiss()
-	elif event is InputEventScreenTouch and event.pressed:
-		dismiss()
