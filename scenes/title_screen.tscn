@@ -1,7 +1,7 @@
 [gd_scene load_steps=3 format=3 uid="uid://title001"]
 
 [ext_resource type="Script" uid="uid://bgfnqo28r5t8h" path="res://scripts/title_screen.gd" id="1_title"]
-[ext_resource type="Texture2D" uid="uid://dncmfe870lut2" path="res://assets/bg_menu.png" id="bg_menu"]
+[ext_resource type="Texture2D" uid="uid://ex5eeqqamuo0" path="res://assets/bg_menu.png" id="bg_menu"]
 
 [node name="TitleScreen" type="Control"]
 layout_mode = 3

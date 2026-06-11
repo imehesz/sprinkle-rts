@@ -75,6 +75,7 @@ func _load_scores() -> Dictionary:
 	return {}
 
 func _on_level_selected(level: int):
+	AudioManager.play_sfx("menu_click")
 	# Store selected level and go to game
 	var config = ConfigFile.new()
 	config.set_value("game", "current_level", level)
@@ -82,4 +83,5 @@ func _on_level_selected(level: int):
 	get_tree().change_scene_to_file("res://scenes/game.tscn")
 
 func _on_back_pressed():
+	AudioManager.play_sfx("menu_click")
 	get_tree().change_scene_to_file("res://scenes/title_screen.tscn")

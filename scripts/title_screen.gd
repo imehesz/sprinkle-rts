@@ -68,6 +68,9 @@ func _ready():
 		style_hover.bg_color = config[1].lightened(0.1)
 		btn.add_theme_stylebox_override("hover", style_hover)
 	
+	# Start menu music
+	AudioManager.play_music("menu")
+
 	# Gordo introduction
 	await get_tree().create_timer(0.5).timeout
 	if GordoManager.has_shown("first_launch"):
@@ -82,6 +85,7 @@ func _on_button_up(index: int):
 	pass  # Style change handles the visual
 
 func _on_button_pressed(index: int):
+	AudioManager.play_sfx("menu_click")
 	await get_tree().create_timer(0.1).timeout
 	match index:
 		0: get_tree().change_scene_to_file("res://scenes/level_select.tscn")

@@ -26,6 +26,7 @@ func show_message(text: String):
 		return
 	
 	is_showing = true
+	AudioManager.play_sfx("gordo_enter")
 	visible = true
 	bubble_label.text = text
 	

@@ -93,6 +93,7 @@ func _ready():
 	powerup_manager.add_starting_powerups(level_config)
 	
 	# Start game
+	AudioManager.play_music("gameplay")
 	game_active = true
 	time_since_last_flower = 0.0
 	
@@ -363,6 +364,43 @@ func _create_ui():
 		cooldowns[def[0]] = 0
 	
 	# No more shoot button - powerup buttons fire directly
+
+	# Mute button (bottom left, same row as water button)
+	var mute_btn = Button.new()
+	mute_btn.name = "MuteButton"
+	mute_btn.text = "🔊"
+	mute_btn.custom_minimum_size = Vector2(btn_size, btn_size)
+	mute_btn.position = Vector2(20, arch_start_y + 3 * (btn_size + btn_spacing))
+	mute_btn.add_theme_font_size_override("font_size", 36)
+	mute_btn.add_theme_color_override("font_color", Color.WHITE)
+	mute_btn.pressed.connect(_on_mute_pressed)
+
+	# Round style matching the powerup buttons
+	var mute_style = StyleBoxFlat.new()
+	mute_style.bg_color = Color(0.4, 0.4, 0.4)
+	mute_style.corner_radius_top_left = 50
+	mute_style.corner_radius_top_right = 50
+	mute_style.corner_radius_bottom_left = 50
+	mute_style.corner_radius_bottom_right = 50
+	mute_style.content_margin_left = 10
+	mute_style.content_margin_right = 10
+	mute_style.content_margin_top = 10
+	mute_style.content_margin_bottom = 10
+	mute_style.shadow_color = Color(0, 0, 0, 0.5)
+	mute_style.shadow_size = 4
+	mute_style.shadow_offset = Vector2(2, 3)
+	mute_btn.add_theme_stylebox_override("normal", mute_style)
+
+	var mute_pressed = mute_style.duplicate()
+	mute_pressed.bg_color = Color(0.3, 0.3, 0.3)
+	mute_pressed.shadow_size = 1
+	mute_btn.add_theme_stylebox_override("pressed", mute_pressed)
+
+	var mute_hover = mute_style.duplicate()
+	mute_hover.bg_color = Color(0.5, 0.5, 0.5)
+	mute_btn.add_theme_stylebox_override("hover", mute_hover)
+
+	ui_layer.add_child(mute_btn)
 	
 	# Garden meter bar (bottom of screen) - three sections: green | brown | red
 	# Using absolute positioning for clean left-to-right layout
@@ -534,8 +572,15 @@ func _on_shot_fired(direction: Vector2, distance: float, powerup_type: int):
 	
 	# Create projectile visual
 	_spawn_projectile(start_pos, end_pos, active_powerup)
-	
-	# Handle action based on active powerup or default (water)
+
+	# Play SFX based on active powerup
+	match active_powerup:
+		-1: AudioManager.play_sfx("spout_water")
+		0: AudioManager.play_sfx("spout_weedkiller")
+		1: AudioManager.play_sfx("spout_water")
+		2: AudioManager.play_sfx("spout_fire")
+
+	# Handle action
 	_handle_action(cell_pos, active_powerup)
 	
 	# Put powerup on cooldown if it's not water
@@ -1010,6 +1055,7 @@ func _game_over():
 	game_active = false
 	game_over_panel.visible = true
 	ScoreManager.save_score(current_level, powerup_manager.points)
+	AudioManager.play_sfx("game_over_lose")
 	GordoManager.trigger("level_lose")
 
 func _win_level():
@@ -1017,6 +1063,7 @@ func _win_level():
 	win_panel.visible = true
 	win_panel.get_node("VBoxContainer/FinalScore").text = "Score: %05d" % powerup_manager.points
 	ScoreManager.save_score(current_level, powerup_manager.points)
+	AudioManager.play_sfx("game_over_win")
 	GordoManager.trigger("level_win")
 
 func _on_retry():
@@ -1034,3 +1081,9 @@ func _on_next_level():
 
 func _on_level_select():
 	get_tree().change_scene_to_file("res://scenes/level_select.tscn")
+
+func _on_mute_pressed():
+	AudioManager.toggle_mute()
+	var mute_btn = ui_layer.get_node_or_null("MuteButton")
+	if mute_btn:
+		mute_btn.text = "🔇" if AudioManager.is_muted else "🔊"

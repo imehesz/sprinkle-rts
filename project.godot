@@ -17,6 +17,7 @@ boot_splash/image="uid://xfl1r74d6i3u"
 
 [autoload]
 
+AudioManager="*res://scripts/audio_manager.gd"
 GordoManager="*res://scripts/gordo_manager.gd"
 
 [boot_splash]
